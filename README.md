@@ -49,8 +49,8 @@ graph TD
 ### Installation
 1. Clone the repository and navigate to the project directory:
    ```bash
-   git clone https://github.com/kunaldesale2408/Final-Semester-Project.git
-   cd Final-Semester-Project
+   git clone https://github.com/kunaldesale2408/autonomous-ai-data-scientist
+   cd autonomous-ai-data-scientist
    ```
 2. Initialize and activate your virtual environment:
    ```bash
