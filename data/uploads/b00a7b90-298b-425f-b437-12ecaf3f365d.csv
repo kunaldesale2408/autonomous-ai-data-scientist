@@ -1,0 +1,4 @@
+id,name,age,is_active,created_at
+1,Alice,25,True,2023-01-01 10:00:00
+2,Bob,30,False,2023-01-02 11:00:00
+3,Charlie,,True,2023-01-03 12:00:00
