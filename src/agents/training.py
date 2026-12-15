@@ -3,7 +3,7 @@ import uuid
 import joblib
 import pandas as pd
 import numpy as np
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from sklearn.model_selection import train_test_split, GridSearchCV
 from sklearn.linear_model import LogisticRegression, LinearRegression
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
@@ -21,12 +21,17 @@ from src.auth.models import Dataset, Session, Experiment
 from src.agents.base import BaseAgent
 from src.agents.state import PipelineState
 from src.logger import logger
+from src.config import settings
 
 class ModelTrainingAgent(BaseAgent):
     """LangGraph agent that trains, tunes, evaluates, and registers models using MLflow and PostgreSQL."""
 
-    def __init__(self, name: str = "ModelTrainingAgent", timeout: int = 300):
-        super().__init__(name=name, timeout=timeout)
+    # Training is deterministic and expensive: if it overruns its limit, retrying
+    # would just repeat the same long job, so fail instead.
+    retry_on_timeout = False
+
+    def __init__(self, name: str = "ModelTrainingAgent", timeout: Optional[int] = None):
+        super().__init__(name=name, timeout=timeout or settings.TRAINING_TIMEOUT)
 
     async def _retrieve_dataset_schema(self, session_id: str) -> dict:
         """Fetch schema and understanding report from PostgreSQL database."""
