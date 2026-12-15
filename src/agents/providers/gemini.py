@@ -6,13 +6,35 @@ from src.config import settings
 from src.logger import logger
 from src.agents.providers.base import BaseLLMProvider, LLMResponse
 
+# USD per 1M tokens (input, output), used only for cost logging. Unknown models
+# fall back to the Flash rate; check https://ai.google.dev/gemini-api/docs/pricing.
+GEMINI_PRICING = {
+    "gemini-3.8-flash": (1.50, 7.50),
+    "gemini-3.5-flash-lite": (0.10, 0.40),
+}
+DEFAULT_GEMINI_PRICING = GEMINI_PRICING["gemini-3.8-flash"]
+
+def _content_to_text(content) -> str:
+    """Newer Gemini models may return a list of content blocks instead of a plain string."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type", "text") == "text":
+                parts.append(block.get("text", ""))
+        return "".join(parts)
+    return str(content)
+
 class GeminiProvider(BaseLLMProvider):
     """Google Gemini LLM Provider integration."""
-    
+
     def __init__(self):
         if not settings.GEMINI_API_KEY:
             logger.warning("GEMINI_API_KEY is not configured in settings.")
-        self.model_name = "gemini-1.5-pro"
+        self.model_name = settings.GEMINI_MODEL
 
     def _get_client(self, max_tokens: Optional[int], temperature: float) -> ChatGoogleGenerativeAI:
         return ChatGoogleGenerativeAI(
@@ -27,11 +49,17 @@ class GeminiProvider(BaseLLMProvider):
         return self.model_name
 
     def get_token_pricing(self) -> Dict[str, float]:
-        # Pricing for Gemini 1.5 Pro: $3.50 / M input, $10.50 / M output
-        return {"input": 3.50, "output": 10.50}
+        input_price, output_price = GEMINI_PRICING.get(self.model_name, DEFAULT_GEMINI_PRICING)
+        return {"input": input_price, "output": output_price}
 
     def _extract_usage(self, response) -> tuple[int, int, int]:
         try:
+            # Standard LangChain usage fields (langchain-google-genai >= 1.x)
+            usage = getattr(response, "usage_metadata", None)
+            if isinstance(usage, dict) and usage:
+                prompt_tokens = usage.get("input_tokens", 0)
+                completion_tokens = usage.get("output_tokens", 0)
+                return prompt_tokens, completion_tokens, usage.get("total_tokens", prompt_tokens + completion_tokens)
             metadata = response.response_metadata
             # Langchain Google GenAI can return usage in response_metadata
             token_usage = metadata.get("usage_metadata", {})
@@ -70,7 +98,7 @@ class GeminiProvider(BaseLLMProvider):
         )
         
         return LLMResponse(
-            content=response.content,
+            content=_content_to_text(response.content),
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
@@ -106,7 +134,7 @@ class GeminiProvider(BaseLLMProvider):
         )
         
         return LLMResponse(
-            content=response.content,
+            content=_content_to_text(response.content),
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,

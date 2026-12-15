@@ -2,7 +2,7 @@ import asyncio
 import time
 from abc import ABC, abstractmethod
 from typing import List, Optional
-from tenacity import retry, stop_after_attempt, wait_exponential, before_sleep_log
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential, before_sleep_log
 from src.agents.state import PipelineState
 from src.agents.providers import get_llm_provider
 from src.logger import logger
@@ -10,7 +10,10 @@ from src.config import settings
 
 class BaseAgent(ABC):
     """Base class for all pipeline agents, implementing retry logic and timeout controls."""
-    
+
+    # Subclasses whose work is slow and deterministic can disable retrying after a timeout
+    retry_on_timeout: bool = True
+
     def __init__(self, name: str, timeout: Optional[int] = None):
         self.name = name
         self.timeout = timeout or settings.LLM_TIMEOUT
@@ -28,7 +31,13 @@ class BaseAgent(ABC):
         state["status"] = "running"
         
         # Define retry wrapper dynamically to capture logs correctly
+        def should_retry(exc: BaseException) -> bool:
+            if isinstance(exc, asyncio.TimeoutError):
+                return self.retry_on_timeout
+            return True
+
         @retry(
+            retry=retry_if_exception(should_retry),
             stop=stop_after_attempt(3),
             wait=wait_exponential(multiplier=1, min=2, max=10),
             before_sleep=before_sleep_log(logger, "WARNING"),

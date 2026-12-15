@@ -9,11 +9,14 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: Optional[str] = Field(default=None)
     OPENAI_API_KEY: Optional[str] = Field(default=None)
     GEMINI_API_KEY: Optional[str] = Field(default=None)
+    GEMINI_MODEL: str = Field(default="gemini-3.8-flash")
     OLLAMA_HOST: str = Field(default="http://localhost:11434")
-    
+
     # Budgets & Timeouts
     MAX_TOKEN_BUDGET: int = Field(default=50000)
     LLM_TIMEOUT: int = Field(default=120)
+    # Model training runs locally and scales with dataset rows, so it gets its own, longer limit
+    TRAINING_TIMEOUT: int = Field(default=3600)
     
     # Relational Database
     POSTGRES_USER: str = Field(default="postgres")

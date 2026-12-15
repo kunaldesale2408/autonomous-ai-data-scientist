@@ -6,6 +6,7 @@ from src.agents.providers.anthropic import AnthropicProvider
 from src.agents.providers.openai import OpenAIProvider
 from src.agents.providers.gemini import GeminiProvider
 from src.agents.providers.ollama import OllamaProvider
+from src.config import settings
 
 def test_provider_factory():
     """Test that the LLM provider factory instantiates the correct classes."""
@@ -141,6 +142,27 @@ def test_gemini_generation(mock_chat):
     assert response.prompt_tokens == 10
     assert response.completion_tokens == 20
     assert response.cost > 0
+
+@patch("src.agents.providers.gemini.ChatGoogleGenerativeAI")
+def test_gemini_list_content_and_usage_metadata(mock_chat):
+    """Newer Gemini models return content blocks and standard usage_metadata."""
+    mock_instance = MagicMock()
+    mock_response = MagicMock()
+    mock_response.content = [
+        {"type": "text", "text": '{"problem_type": ', "extras": {"signature": "abc"}},
+        {"type": "text", "text": '"classification"}'},
+    ]
+    mock_response.usage_metadata = {"input_tokens": 12, "output_tokens": 8, "total_tokens": 20}
+    mock_instance.invoke.return_value = mock_response
+    mock_chat.return_value = mock_instance
+
+    provider = get_llm_provider("gemini")
+    response = provider.generate("Hi")
+
+    assert response.content == '{"problem_type": "classification"}'
+    assert response.prompt_tokens == 12
+    assert response.completion_tokens == 8
+    assert provider.get_model_name() == settings.GEMINI_MODEL
 
 @patch("src.agents.providers.gemini.ChatGoogleGenerativeAI")
 @pytest.mark.asyncio
