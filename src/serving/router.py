@@ -639,6 +639,7 @@ async def check_data_drift(
     metrics_summary = {}
     drift_detected = False
     number_of_drifted_features = 0
+    drift_share = 0.0
     total_features = len(common_cols)
 
     try:
@@ -646,12 +647,17 @@ async def check_data_drift(
         for metric in metrics_list:
             if metric.get("metric") == "DatasetDriftMetric":
                 result_data = metric.get("result", {})
-                number_of_drifted_features = result_data.get("number_of_drifted_features", 0)
+                # Evidently reports drift per column, not per "feature"
+                number_of_drifted_features = result_data.get("number_of_drifted_columns", 0)
+                drift_share = result_data.get(
+                    "share_of_drifted_columns",
+                    number_of_drifted_features / total_features if total_features > 0 else 0.0,
+                )
                 drift_detected = result_data.get("dataset_drift", False)
                 break
-        
+
         metrics_summary = {
-            "drift_share": number_of_drifted_features / total_features if total_features > 0 else 0.0,
+            "drift_share": drift_share,
             "number_of_drifted_features": number_of_drifted_features,
             "total_features": total_features
         }

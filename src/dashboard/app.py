@@ -175,7 +175,7 @@ def page_upload():
                     "/datasets/upload",
                     files={"file": (file_name, file_bytes, "application/octet-stream")}
                 )
-                if res and res.status_code == 201:
+                if res and res.status_code in (201, 202):
                     data = res.json()
                     st.session_state.active_session_id = data["session_id"]
                     st.session_state.ingested_dataset_id = data["dataset_id"]
