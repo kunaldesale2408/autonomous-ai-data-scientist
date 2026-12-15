@@ -6,7 +6,8 @@ logger.info("Initializing Celery app with Redis broker...")
 celery_app = Celery(
     "tasks",
     broker=settings.CELERY_BROKER_URL,
-    backend=settings.CELERY_RESULT_BACKEND
+    backend=settings.CELERY_RESULT_BACKEND,
+    include=["src.tasks.pipeline"],  # register pipeline tasks when the worker starts
 )
 
 celery_app.conf.update(

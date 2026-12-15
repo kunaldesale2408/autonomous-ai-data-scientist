@@ -190,14 +190,14 @@ def page_upload():
         session_id = st.session_state.active_session_id
         
         # Check current status
-        res = api_request("GET", f"/datasets/sessions/{session_id}")
+        res = api_request("GET", f"/datasets/status/{session_id}")
         if res and res.status_code == 200:
             sess_info = res.json()
             status = sess_info["status"]
             
             st.markdown(f"**AutoML Pipeline Status:** `{status.upper()}`")
             
-            if status == "running" or status == "ingested":
+            if status in ("processing", "running", "ingested"):
                 st.warning("Data scientist agents are actively processing your dataset. Please wait...")
                 if st.button("🔄 Refresh Status"):
                     st.rerun()
@@ -223,18 +223,17 @@ def page_eda():
     session_id = st.session_state.active_session_id
     
     # Load dataset schema & metrics from backend
-    res = api_request("GET", f"/datasets/sessions/{session_id}")
+    res = api_request("GET", f"/datasets/status/{session_id}")
     if not res or res.status_code != 200:
         st.error("Could not fetch dataset details.")
         return
         
     sess_data = res.json()
-    if not sess_data.get("datasets"):
+    if not sess_data.get("file_name"):
         st.warning("Dataset not uploaded.")
         return
-        
-    dataset_info = sess_data["datasets"][0]
-    schema = dataset_info.get("schema_definition")
+
+    schema = sess_data.get("schema")
     
     if not schema:
         st.warning("AutoML pipeline is still running. Schema reports are not ready yet.")
