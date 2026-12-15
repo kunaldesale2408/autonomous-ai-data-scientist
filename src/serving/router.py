@@ -61,10 +61,21 @@ def preprocess_row(features_dict: dict, meta: dict) -> pd.DataFrame:
                 logger.warning(f"Failed to log-scale skewed column '{col}': {e}")
 
     # 3. Categorical Encoding (One-Hot Encoding)
-    for col in meta.get("categorical_cols", []):
+    # Build the dummy columns from the training-time feature names. Calling
+    # pd.get_dummies(drop_first=True) on a single row would drop the only
+    # category present, so every input would encode as the baseline category.
+    final_features = meta.get("final_features", [])
+    claimed = set()
+    # Longest names first so "plan_type_x" is not claimed by a "plan" column
+    for col in sorted(meta.get("categorical_cols", []), key=len, reverse=True):
         if col in df.columns:
-            # Run get_dummies on the categorical column
-            df = pd.get_dummies(df, columns=[col], drop_first=True, dtype=int)
+            prefix = f"{col}_"
+            values = df[col].astype(str)
+            for feat in final_features:
+                if feat.startswith(prefix) and feat not in claimed:
+                    df[feat] = (values == feat[len(prefix):]).astype(int)
+                    claimed.add(feat)
+            df = df.drop(columns=[col])
 
     # 4. Drop low-variance columns
     for col in meta.get("dropped_cols", []):
@@ -72,7 +83,6 @@ def preprocess_row(features_dict: dict, meta: dict) -> pd.DataFrame:
             df = df.drop(columns=[col])
 
     # 5. Column Alignment with final features
-    final_features = meta.get("final_features", [])
     for col in final_features:
         if col not in df.columns:
             df[col] = 0
@@ -639,6 +649,7 @@ async def check_data_drift(
     metrics_summary = {}
     drift_detected = False
     number_of_drifted_features = 0
+    drift_share = 0.0
     total_features = len(common_cols)
 
     try:
@@ -646,12 +657,17 @@ async def check_data_drift(
         for metric in metrics_list:
             if metric.get("metric") == "DatasetDriftMetric":
                 result_data = metric.get("result", {})
-                number_of_drifted_features = result_data.get("number_of_drifted_features", 0)
+                # Evidently reports drift per column, not per "feature"
+                number_of_drifted_features = result_data.get("number_of_drifted_columns", 0)
+                drift_share = result_data.get(
+                    "share_of_drifted_columns",
+                    number_of_drifted_features / total_features if total_features > 0 else 0.0,
+                )
                 drift_detected = result_data.get("dataset_drift", False)
                 break
-        
+
         metrics_summary = {
-            "drift_share": number_of_drifted_features / total_features if total_features > 0 else 0.0,
+            "drift_share": drift_share,
             "number_of_drifted_features": number_of_drifted_features,
             "total_features": total_features
         }

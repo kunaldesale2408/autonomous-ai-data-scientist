@@ -2,7 +2,7 @@ import os
 import json
 import uuid
 import pandas as pd
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from sqlalchemy import update
 from src.config import settings
 from src.database import AsyncSessionLocal
@@ -15,7 +15,7 @@ from src.ingestion.inference import detect_csv_encoding
 class DatasetUnderstandingAgent(BaseAgent):
     """LangGraph agent that performs semantic dataset understanding and profiling using LLMs."""
     
-    def __init__(self, name: str = "DatasetUnderstandingAgent", timeout: int = 120):
+    def __init__(self, name: str = "DatasetUnderstandingAgent", timeout: Optional[int] = None):
         super().__init__(name=name, timeout=timeout)
 
     def _get_system_prompt(self) -> str:

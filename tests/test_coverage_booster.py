@@ -56,6 +56,10 @@ def test_preprocess_row_edge_cases():
     assert "age" in df_res.columns
     # Std = 0 scaling is ignored
     assert df_res.loc[0, "age"] == 35.0
+    # A single row's category must still be one-hot encoded (not dropped as "first")
+    assert df_res.loc[0, "occupation_engineer"] == 1
+    df_other = preprocess_row({**features, "occupation": "teacher"}, meta)
+    assert df_other.loc[0, "occupation_engineer"] == 0
 
 
 def test_get_shap_explanation_exception_fallback():

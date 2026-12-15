@@ -81,23 +81,58 @@ if "schema_definition" not in st.session_state:
     st.session_state.schema_definition = None
 
 # --- HELPER API CALLS ---
-def api_request(method: str, path: str, json_data: dict = None, data: dict = None, files: dict = None, params: dict = None):
-    """Call Backend REST API managing Bearer tokens automatically."""
+def _send(client: httpx.Client, method: str, url: str, **kwargs):
     headers = {}
     if st.session_state.token:
         headers["Authorization"] = f"Bearer {st.session_state.token}"
-        
+    if method.upper() == "GET":
+        return client.get(url, headers=headers, params=kwargs.get("params"))
+    return client.post(url, headers=headers, **kwargs)
+
+def _refresh_access_token(client: httpx.Client) -> bool:
+    """Exchange the refresh token for a new access token. Logs out if that fails."""
+    if not st.session_state.refresh_token:
+        return False
+    res = client.post(f"{BACKEND_URL}/auth/refresh", json={"refresh_token": st.session_state.refresh_token})
+    if res.status_code == 200:
+        st.session_state.token = res.json()["access_token"]
+        return True
+    # Refresh token expired or invalid: force a fresh login
+    st.session_state.token = None
+    st.session_state.refresh_token = None
+    return False
+
+def api_request(method: str, path: str, json_data: dict = None, data: dict = None, files: dict = None, params: dict = None):
+    """Call Backend REST API managing Bearer tokens automatically (refreshing them once on 401)."""
     url = f"{BACKEND_URL}{path}"
+    kwargs = {"params": params} if method.upper() == "GET" else {
+        "json": json_data, "data": data, "files": files, "params": params
+    }
     try:
         with httpx.Client(timeout=60.0) as client:
-            if method.upper() == "GET":
-                response = client.get(url, headers=headers, params=params)
-            elif method.upper() == "POST":
-                response = client.post(url, headers=headers, json=json_data, data=data, files=files, params=params)
+            response = _send(client, method, url, **kwargs)
+            if response.status_code == 401 and st.session_state.token and not path.startswith("/auth/"):
+                if _refresh_access_token(client):
+                    response = _send(client, method, url, **kwargs)
+                else:
+                    st.warning("Your session has expired. Please log in again.")
             return response
     except Exception as e:
         st.error(f"Failed to connect to the backend server at {url}. Error: {e}")
         return None
+
+def error_detail(res, default: str) -> str:
+    """Extract a readable error message from a failed response without assuming JSON."""
+    if res is None:
+        return "Connection Error"
+    try:
+        detail = res.json().get("detail", default)
+    except ValueError:
+        return f"{default} (HTTP {res.status_code})"
+    # FastAPI validation errors return a list of error objects
+    if isinstance(detail, list):
+        detail = "; ".join(str(d.get("msg", d)) if isinstance(d, dict) else str(d) for d in detail)
+    return str(detail)
 
 # --- AUTHENTICATION PAGES ---
 def draw_auth_page():
@@ -130,7 +165,7 @@ def draw_auth_page():
                 st.success("Successfully logged in!")
                 st.rerun()
             else:
-                detail = res.json().get("detail", "Invalid email or password.") if res else "Connection Error"
+                detail = error_detail(res, "Invalid email or password.")
                 st.error(f"Login failed: {detail}")
 
     with tab2:
@@ -148,7 +183,7 @@ def draw_auth_page():
             if res and res.status_code == 201:
                 st.success("Account created successfully! Please log in under the Login tab.")
             else:
-                detail = res.json().get("detail", "Registration failed.") if res else "Connection Error"
+                detail = error_detail(res, "Registration failed.")
                 st.error(f"Registration failed: {detail}")
 
 # --- DASHBOARD PAGES ---
@@ -175,14 +210,14 @@ def page_upload():
                     "/datasets/upload",
                     files={"file": (file_name, file_bytes, "application/octet-stream")}
                 )
-                if res and res.status_code == 201:
+                if res and res.status_code in (201, 202):
                     data = res.json()
                     st.session_state.active_session_id = data["session_id"]
                     st.session_state.ingested_dataset_id = data["dataset_id"]
                     st.success("Dataset uploaded successfully! Triggering schema inference task...")
                     st.rerun()
                 else:
-                    detail = res.json().get("detail", "Upload failed.") if res else "Connection Error"
+                    detail = error_detail(res, "Upload failed.")
                     st.error(f"Ingestion failed: {detail}")
 
     # Polling progress if session is running schema inference/autoML
@@ -292,8 +327,21 @@ def page_leaderboard():
 
         # Show metrics
         st.markdown("### 📈 Evaluation Metrics")
-        metrics_df = pd.DataFrame([model_info.get("metrics", {})])
-        st.table(metrics_df)
+        metrics = model_info.get("metrics") or {}
+        # metrics also carries the nested SHAP report; show only scalar scores in the table
+        scalar_metrics = {k: v for k, v in metrics.items() if isinstance(v, (int, float))}
+        st.table(pd.DataFrame([scalar_metrics]))
+
+        global_importance = (metrics.get("shap_report") or {}).get("global_importance") or {}
+        if global_importance:
+            st.markdown("### 🔍 Global Feature Importance (mean |SHAP|)")
+            imp_df = pd.DataFrame(
+                [{"Feature": k, "Importance": v} for k, v in global_importance.items()]
+            ).sort_values(by="Importance", ascending=True)
+            st.plotly_chart(
+                px.bar(imp_df, x="Importance", y="Feature", orientation="h"),
+                use_container_width=True
+            )
 
         # Show hyperparameters
         st.markdown("### ⚙️ Tuned Hyperparameters")
@@ -321,23 +369,48 @@ def page_predictions():
         return
         
     model_info = info_res.json()
-    features_list = model_info.get("features", [])
-    
-    if not features_list:
+    # Encoded model features (e.g. plan_premium); used only to hint known categories
+    model_features = model_info.get("features", [])
+
+    # The predict endpoint expects the dataset's raw input columns (minus the target),
+    # not the encoded model features, so build the form from the dataset schema.
+    status_res = api_request("GET", f"/datasets/status/{session_id}")
+    if not status_res or status_res.status_code != 200:
+        st.error(f"Could not load dataset schema: {error_detail(status_res, 'Unknown error')}")
+        return
+    schema = status_res.json().get("schema") or {}
+    columns = schema.get("columns", {})
+    target_col = (schema.get("understanding_report") or {}).get("target_column")
+    input_columns = {name: meta for name, meta in columns.items() if name != target_col}
+
+    if not input_columns:
         st.warning("No input features found for the registered model.")
         return
 
     st.markdown("### Input Row Features")
     st.write("Specify raw feature values to compute prediction and view local explainability contributions.")
-    
+
     # Generate inputs dynamically
     inputs = {}
-    
+
     # Grid layout for inputs
     cols = st.columns(3)
-    for idx, feature in enumerate(features_list):
+    for idx, (feature, meta) in enumerate(input_columns.items()):
         col = cols[idx % 3]
-        inputs[feature] = col.number_input(f"{feature}", value=0.0, step=1.0)
+        is_numeric = str(meta.get("dtype", "")).startswith(("int", "float", "uint", "bool"))
+        if is_numeric:
+            is_int = not str(meta.get("dtype", "")).startswith("float")
+            inputs[feature] = col.number_input(
+                f"{feature}",
+                value=0 if is_int else 0.0,
+                step=1 if is_int else 0.1,
+                key=f"pred_{feature}",
+            )
+        else:
+            prefix = f"{feature}_"
+            known = [f[len(prefix):] for f in model_features if f.startswith(prefix)]
+            hint = f"Seen in training: {', '.join(known)} (or the baseline category)" if known else None
+            inputs[feature] = col.text_input(f"{feature}", key=f"pred_{feature}", help=hint)
 
     explain_flag = st.checkbox("Calculate local SHAP feature contributions", value=True)
 
@@ -387,7 +460,7 @@ def page_predictions():
                     )
                     st.plotly_chart(fig, use_container_width=True)
             else:
-                detail = res.json().get("detail", "Prediction failed.") if res else "Connection Error"
+                detail = error_detail(res, "Prediction failed.")
                 st.error(f"Inference failed: {detail}")
 
 # --- MAIN APP LAYOUT ---

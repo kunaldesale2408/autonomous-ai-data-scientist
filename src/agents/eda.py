@@ -3,7 +3,7 @@ import json
 import uuid
 import pandas as pd
 import numpy as np
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from sqlalchemy import update
 from src.database import AsyncSessionLocal
 from src.auth.models import Dataset
@@ -14,7 +14,7 @@ from src.logger import logger
 class EDAAgent(BaseAgent):
     """LangGraph agent that performs exploratory data analysis (EDA), computes stats/correlations, and queries LLM for insights."""
 
-    def __init__(self, name: str = "EDAAgent", timeout: int = 120):
+    def __init__(self, name: str = "EDAAgent", timeout: Optional[int] = None):
         super().__init__(name=name, timeout=timeout)
 
     def _get_system_prompt(self) -> str:
