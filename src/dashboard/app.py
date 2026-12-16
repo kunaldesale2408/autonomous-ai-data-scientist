@@ -134,6 +134,24 @@ def error_detail(res, default: str) -> str:
         detail = "; ".join(str(d.get("msg", d)) if isinstance(d, dict) else str(d) for d in detail)
     return str(detail)
 
+# --- CHART HELPERS ---
+TOP_FEATURES_SHOWN = 15
+
+def top_features(df: pd.DataFrame, value_col: str, n: int = TOP_FEATURES_SHOWN) -> pd.DataFrame:
+    """Keep the n features with the largest absolute value, ordered for a horizontal bar chart."""
+    top = df.reindex(df[value_col].abs().sort_values(ascending=False).index).head(n)
+    # Plotly draws the first row at the bottom, so sort ascending to put the largest on top
+    return top.sort_values(by=value_col, ascending=True)
+
+def style_feature_chart(fig, features: list):
+    """Label every bar, keep the given order (even when bars are split by colour), size to fit."""
+    fig.update_layout(height=max(300, 28 * len(features) + 120), margin=dict(l=10, r=10))
+    fig.update_yaxes(
+        categoryorder="array", categoryarray=list(features),
+        tickmode="linear", dtick=1, automargin=True, title=None
+    )
+    return fig
+
 # --- AUTHENTICATION PAGES ---
 def draw_auth_page():
     st.title("🤖 Autonomous AI Data Scientist Platform")
@@ -337,11 +355,12 @@ def page_leaderboard():
             st.markdown("### 🔍 Global Feature Importance (mean |SHAP|)")
             imp_df = pd.DataFrame(
                 [{"Feature": k, "Importance": v} for k, v in global_importance.items()]
-            ).sort_values(by="Importance", ascending=True)
-            st.plotly_chart(
-                px.bar(imp_df, x="Importance", y="Feature", orientation="h"),
-                use_container_width=True
             )
+            imp_df = top_features(imp_df, "Importance")
+            fig = px.bar(imp_df, x="Importance", y="Feature", orientation="h")
+            st.plotly_chart(style_feature_chart(fig, imp_df["Feature"]), use_container_width=True)
+            if len(global_importance) > len(imp_df):
+                st.caption(f"Showing the top {len(imp_df)} of {len(global_importance)} features.")
 
         # Show hyperparameters
         st.markdown("### ⚙️ Tuned Hyperparameters")
@@ -444,11 +463,12 @@ def page_predictions():
                     shap_df = pd.DataFrame([
                         {"Feature": feat, "SHAP Value": val}
                         for feat, val in contributions.items()
-                    ]).sort_values(by="SHAP Value", ascending=True)
-                    
+                    ])
+                    shap_df = top_features(shap_df, "SHAP Value")
+
                     # Assign colors based on positive/negative contributions
                     shap_df["Impact"] = np.where(shap_df["SHAP Value"] >= 0, "Positive", "Negative")
-                    
+
                     fig = px.bar(
                         shap_df,
                         x="SHAP Value",
@@ -458,7 +478,9 @@ def page_predictions():
                         color_discrete_map={"Positive": "#00F2FE", "Negative": "#FF4B4B"},
                         title="Local Feature Contribution Analysis"
                     )
-                    st.plotly_chart(fig, use_container_width=True)
+                    st.plotly_chart(style_feature_chart(fig, shap_df["Feature"]), use_container_width=True)
+                    if len(contributions) > len(shap_df):
+                        st.caption(f"Showing the {len(shap_df)} largest of {len(contributions)} feature contributions.")
             else:
                 detail = error_detail(res, "Prediction failed.")
                 st.error(f"Inference failed: {detail}")
